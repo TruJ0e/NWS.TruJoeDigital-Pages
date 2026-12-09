@@ -1,5 +1,5 @@
-// Cache lineage: nws-static-v2.7-20260919 -> nws-static-v3.8-20260927 -> nws-static-v3.18-20261004 -> nws-static-v3.19-20261004 (perf: resized PNGs, font preload) -> nws-static-v3.21-20261004 (accessibility: contrast fixes, dark-theme course cards, input labels, dialog table scope) -> nws-static-v3.24-20261004 (trust/GEO: og/twitter meta, Organization JSON-LD, home "What is NWS" about card + last-updated line, llms.txt refresh; cache-first SW bump so changed asset bytes ship) -> nws-static-v3.25-20261004 (conversion: outcome hero headline, progress-aware CTAs, module completion milestone, reviews keep-going nudge; cache-first SW bump so changed asset bytes ship) -> nws-static-v3.26-20261004 (engineering hardening: storage write/read guards, pacing input null-safety, state schema-version guard, dead CSS removal; cache-first SW bump so changed asset bytes ship) -> nws-static-v3.27-20261004 (adult-life no-repeat: per-learner served sets, persisted shuffled practice sequences, transfer/retention unfreeze, exact-dupe guard; cache-first SW bump so changed asset bytes ship). -> nws-static-v3.29-20261004 (scaffolding: 8-verb variation banks, 50/lesson, build/explain renderers, served-set draws; cache-first SW bump so changed asset bytes ship).
-const CACHE_NAME = 'nws-static-v3.30-20261004';
+// Cache lineage: nws-static-v2.7-20260919 -> nws-static-v3.8-20260927 -> nws-static-v3.18-20261004 -> nws-static-v3.19-20261004 (perf: resized PNGs, font preload) -> nws-static-v3.21-20261004 (accessibility: contrast fixes, dark-theme course cards, input labels, dialog table scope) -> nws-static-v3.24-20261004 (trust/GEO: og/twitter meta, Organization JSON-LD, home "What is NWS" about card + last-updated line, llms.txt refresh; cache-first SW bump so changed asset bytes ship) -> nws-static-v3.25-20261004 (conversion: outcome hero headline, progress-aware CTAs, module completion milestone, reviews keep-going nudge; cache-first SW bump so changed asset bytes ship) -> nws-static-v3.26-20261004 (engineering hardening: storage write/read guards, pacing input null-safety, state schema-version guard, dead CSS removal; cache-first SW bump so changed asset bytes ship) -> nws-static-v3.27-20261004 (adult-life no-repeat: per-learner served sets, persisted shuffled practice sequences, transfer/retention unfreeze, exact-dupe guard; cache-first SW bump so changed asset bytes ship). -> nws-static-v3.29-20261004 (scaffolding: 8-verb variation banks, 50/lesson, build/explain renderers, served-set draws; cache-first SW bump so changed asset bytes ship) -> nws-static-v3.30-20261004-f59c1fdd47ab (content-hash suffix enforcement; same cache coverage and fetch behavior).
+const CACHE_NAME = 'nws-static-v3.30-20261004-f59c1fdd47ab';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -85,6 +85,28 @@ const CORE_ASSETS = [
   './simple.html',
   './simple.css'
 ];
+const CACHEABLE_ASSETS = new Set([...CORE_ASSETS, './app/main.js']);
+
+// Two deliberately separate identities:
+//  - pathKeyFromRequest / assetCacheKey: pathname only. Runtime asset identity is
+//    digest-set based (CACHEABLE_ASSETS membership), so a query string must never
+//    change membership or fragment an asset's cache entry (/styles.css?v=1 and
+//    ?v=2 both resolve to ./styles.css).
+//  - navigationCacheKey: pathname + query. /simple.html?mode=A and ?mode=B are
+//    different documents and must keep different offline entries.
+function pathKeyFromRequest(request){
+  const url = new URL(request.url);
+  if(url.pathname === '/' || url.pathname === '') return './';
+  return `.${url.pathname}`;
+}
+
+function assetCacheKey(request){
+  return pathKeyFromRequest(request);
+}
+
+function navigationCacheKey(request){
+  return pathKeyFromRequest(request) + new URL(request.url).search;
+}
 
 self.addEventListener('install', event => {
   event.waitUntil(
@@ -109,24 +131,88 @@ self.addEventListener('activate', event => {
   );
 });
 
-async function networkFirstNavigation(request){
-  const cache = await caches.open(CACHE_NAME);
+const INDEX_KEYS = ['./', './index.html'];
+
+// Index-route rule: a navigation is an index navigation when its pathname is / or
+// /index.html, regardless of query. Only index navigations read or refresh the
+// dedicated fallback keys ./ and ./index.html. A query-bearing index navigation
+// (e.g. /?utm=x) deliberately counts: it returns the same shell, so it refreshes
+// the fallback and may use it offline when its own query key was never cached.
+// Non-index navigations (any query) never touch the fallback keys.
+function isIndexRoute(request){
+  return INDEX_KEYS.includes(pathKeyFromRequest(request));
+}
+
+// Cache persistence is best-effort. Opening the cache, writing to it (e.g.
+// QuotaExceededError) or reading from it may fail; none of those failures may
+// turn a successful network response into an offline fallback or an error.
+async function openCache(){
   try{
-    const response = await fetch(request);
-    if(response.ok) await cache.put('./index.html', response.clone());
-    return response;
-  }catch{
-    return (await cache.match('./index.html')) || Response.error();
+    return await caches.open(CACHE_NAME);
+  }catch(error){
+    console.warn('NWS service worker: cache unavailable, serving network only', error);
+    return null;
   }
 }
 
+async function matchCached(cache, key){
+  if(!cache) return undefined;
+  try{
+    return await cache.match(key);
+  }catch{
+    return undefined;
+  }
+}
+
+async function persistToCache(cache, keys, response){
+  // Each key is attempted independently; a rejected or throwing write is logged
+  // and ignored. response.clone() is taken per write so the original response
+  // stays unread and deliverable to the page.
+  const results = await Promise.allSettled(keys.map(async key => cache.put(key, response.clone())));
+  results.forEach((result, index) => {
+    if(result.status === 'rejected') console.warn(`NWS service worker: cache write failed for ${keys[index]}`, result.reason);
+  });
+}
+
+async function networkFirstNavigation(request){
+  const cacheKey = navigationCacheKey(request);
+  const indexRoute = isIndexRoute(request);
+  const cache = await openCache();
+  let response;
+  try{
+    response = await fetch(request, { cache: 'reload' });
+  }catch{
+    // Network failure only: fall back to the cache.
+    const cached = await matchCached(cache, cacheKey);
+    if(cached) return cached;
+    if(indexRoute){
+      const index = (await matchCached(cache, './index.html')) || (await matchCached(cache, './'));
+      if(index) return index;
+    }
+    return Response.error();
+  }
+  if(response.ok && cache){
+    // Each navigation is cached under its own URL. Only index navigations
+    // refresh the index fallback entries, so e.g. /simple.html can never
+    // overwrite ./index.html.
+    const keys = indexRoute ? [...new Set([cacheKey, ...INDEX_KEYS])] : [cacheKey];
+    await persistToCache(cache, keys, response);
+  }
+  return response;
+}
+
 async function cacheFirstAsset(request){
-  const cache = await caches.open(CACHE_NAME);
-  const cached = await cache.match(request);
+  const cacheKey = assetCacheKey(request);
+  if(!CACHEABLE_ASSETS.has(cacheKey)) return fetch(request, { cache: 'reload' });
+  // Same best-effort cache policy as navigations: an open or lookup failure is a
+  // cache miss (network fetch), and a write failure is logged and ignored so the
+  // successful network response is still delivered.
+  const cache = await openCache();
+  const cached = await matchCached(cache, cacheKey);
   if(cached) return cached;
-  const response = await fetch(request);
-  if(response.ok){
-    await cache.put(request,response.clone());
+  const response = await fetch(request, { cache: 'reload' });
+  if(response.ok && cache){
+    await persistToCache(cache, [cacheKey], response);
   }
   return response;
 }
