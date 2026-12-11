@@ -1,4 +1,4 @@
-import { DEFAULTS, cloneState, loadState, normalizeState, saveState } from './state.js';
+import { DEFAULTS, cloneState, loadState, normalizeState, commitState, verifyCommit, watchCrossTabState, onStaleWrite } from './state.js';
 import {
   formatMoney, weeklyEquivalent, monthlyEquivalent, cadenceUnit, activeSubscriptionsMonthly,
   spentByType, savedInLedger, savingsGoalPercent, flexibleMoneyAvailable, scaledAmount,
@@ -30,7 +30,28 @@ const outstanding = () => requiredOutstandingAmount(state);
 const events = () => state.currentScenarioEvents?.length ? state.currentScenarioEvents : buildScenarioEvents(state);
 const pct = value => value == null ? '—' : `${value}%`;
 
-function persist(){ saveState(state); applyAccessibilityPreferences(state.preferences); }
+// Cross-tab guard (cycle 134): a stale tab's write is rejected, never merged,
+// and the learner is asked to reload. Intentional resets pass {authoritative:true}.
+function staleStateNotice(saved){
+  let box=document.getElementById('staleStateNotice');
+  if(!box){
+    box=document.createElement('div');
+    box.id='staleStateNotice';
+    box.setAttribute('role','alert');
+    box.style.cssText='position:fixed;left:12px;right:12px;bottom:12px;z-index:1000;padding:12px 14px;border:2px solid currentColor;border-radius:10px;background:Canvas;color:CanvasText;display:flex;gap:12px;align-items:center;flex-wrap:wrap';
+    box.innerHTML='<p style="margin:0;flex:1 1 240px"></p><button type="button" class="btn">Reload</button>';
+    box.querySelector('button').addEventListener('click',()=>location.reload());
+    document.body.appendChild(box);
+  }
+  box.querySelector('p').textContent=saved
+    ?'Your progress was updated in another tab or window. Reload this tab before continuing so nothing is overwritten.'
+    :'This tab is out of date: progress was saved in another tab or window, so this change was not saved. Reload to continue with your latest progress.';
+  box.hidden=false;
+}
+function clearStaleStateNotice(){ const box=document.getElementById('staleStateNotice'); if(box) box.hidden=true; }
+function persist(opts){ const result=commitState(state,undefined,opts); if(result.ok){ if(opts?.authoritative) clearStaleStateNotice(); verifyCommit(result).then(ok=>{ if(!ok) staleStateNotice(false); }); } applyAccessibilityPreferences(state.preferences); }
+onStaleWrite(()=>staleStateNotice(false));
+watchCrossTabState(globalThis,()=>staleStateNotice(true));
 function record(skill, correct, meta={}){ return recordLearningDecision(state, skill, correct, meta); }
 function reducedMotion(){ return globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches; }
 function show(id, opts={}){
@@ -267,10 +288,10 @@ function scenarioReviewSections(list){
 
 window.app={
   show,
-  preset(cadence,amount){Object.assign(state.profile,{cadence,amount,balance:amount});state.ledger=[];state.completed={};state.eventFeedback={};state.weekStarted=false;state.currentRunStart=null;state.currentScenarioEvents=[];persist();renderAll()},
+  preset(cadence,amount){Object.assign(state.profile,{cadence,amount,balance:amount});state.ledger=[];state.completed={};state.eventFeedback={};state.weekStarted=false;state.currentRunStart=null;state.currentScenarioEvents=[];persist({authoritative:true});renderAll()},
   saveSetup(){const g=id=>$(id);Object.assign(state.profile,{name:g('pName').value||'Student',cadence:g('pCadence').value,amount:+g('pAmount').value||0,balance:+g('pBalance').value||0,savings:+g('pSavings').value||0,scaffold:g('pScaffold').value,scenarioMode:g('pScenario').value,scenarioSeed:g('pSeed').value||'NWS-001',emergencyTarget:+g('pEmergency').value||0,shortGoal:+g('pShort').value||0,mediumGoal:+g('pMedium').value||0,longGoal:+g('pLong').value||0});state.currentScenarioEvents=[];state.eventFeedback={};state.activeResponsibilityPeriod=null;persist();show('home')},
   savePreferences(){Object.assign(state.preferences,{theme:$('prefTheme').value,density:$('prefDensity').value,calculations:$('prefCalc').value,unexpected:$('prefUnexpected').value,wording:$('prefWording').value});persist();renderAll()},
-  startWeek(){state.attempts++;state.weekStarted=true;state.ledger=[];state.completed={};state.eventFeedback={};state.revealedHints={};state.currentRunHintsStart=state.learning.hintsUsed;state.currentRunStart=scenarioStartAmount(state);state.profile.balance=state.currentRunStart;state.currentScenarioEvents=buildScenarioEvents(state);state.activeResponsibilityPeriod=null;record('weekly',null,{detail:'Scenario started'});persist();renderAll()},
+  startWeek(){state.attempts++;state.weekStarted=true;state.ledger=[];state.completed={};state.eventFeedback={};state.revealedHints={};state.currentRunHintsStart=state.learning.hintsUsed;state.currentRunStart=scenarioStartAmount(state);state.profile.balance=state.currentRunStart;state.currentScenarioEvents=buildScenarioEvents(state);state.activeResponsibilityPeriod=null;record('weekly',null,{detail:'Scenario started'});persist({authoritative:true});renderAll()},
   startResponsibilityPeriod(periodNumber){const period=buildResponsibilityTransferSequence(state).find(x=>x.period===periodNumber);if(!period)return;state.attempts++;state.profile.scaffold=period.scaffold;state.profile.scenarioMode='responsibility';state.profile.scenarioSeed=period.seed;state.transferMode=period.transfer;state.activeResponsibilityPeriod=period.period;state.weekStarted=true;state.ledger=[];state.completed={};state.eventFeedback={};state.revealedHints={};state.currentRunHintsStart=state.learning.hintsUsed;state.currentRunStart=weekly();state.profile.balance=state.currentRunStart;state.currentScenarioEvents=[{id:`period-${period.period}-info`,title:period.title,amount:0,type:'info',text:period.text,required:false},...period.obligations.map(o=>({id:o.id,title:o.title,amount:o.amount,type:'need',text:`${o.title} is required in this practice period.`,required:true})),{id:`period-${period.period}-want`,title:'Flexible choice',amount:scaledAmount(state.profile,10),type:'want',text:'An optional purchase is available. Check required costs first.',required:false},{id:'save',title:'Choose an amount to save',amount:Math.max(1,Math.round(weekly()*.10)),type:'save',text:'Choose a savings amount after checking required costs.',required:false}];record('weekly',null,{detail:`Responsibility period ${period.period} started`});persist();show('week')},
   payEvent(id,amount,type,title){const e=events().find(x=>x.id===id);const after=state.profile.balance-amount,needsAfter=Math.max(0,outstanding()-(type==='need'?amount:0));if(after<0&&!confirm('This choice would take the simulated balance below zero. Record it anyway for learning?'))return;state.ledger.push({id:Date.now()+Math.random(),desc:title,amount:-amount,type,date:new Date().toISOString()});state.profile.balance=+after.toFixed(2);state.completed['event:'+id]=true;const coherent=after>=needsAfter;const shortfall=Math.max(0,outstanding()-state.profile.balance);state.eventFeedback ||= {};state.eventFeedback['event:'+id]={decision:(type==='want'?'Spent ':'Paid ')+money(amount),line:payFeedback(e||{id,title,amount,type},type,amount,coherent,shortfall),risky:!coherent};record(skillForTransactionType(type),coherent,{prompted:!!state.revealedHints[id],transfer:!!state.transferMode,errorType:coherent?'':'planning',detail:`${title}: ${type}`});persist();renderAll()},
   reviewEvent(id,skill='weekly'){state.completed['event:'+id]=true;state.eventFeedback ||= {};state.eventFeedback['event:'+id]={decision:'Reviewed',line:'Reviewed \u2014 noted for the plan. Information first, decisions second.',risky:false};record(skill,true,{transfer:!!state.transferMode,detail:'Information reviewed'});persist();renderAll()},
@@ -302,8 +323,8 @@ window.app={
   downloadInstructorReport(){const report=generateInstructorReport(state),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));a.download='nws-advisor-report.json';a.click();URL.revokeObjectURL(a.href)},
   exportData(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));a.download='nws-progress.json';a.click();URL.revokeObjectURL(a.href)},
   exportCSV(){const rows=[['timestamp','skill','correct','prompted','transfer','recovery','error_type','scaffold','cadence','budget_amount','detail'],...state.learning.decisions.map(d=>[d.at,d.skill,d.correct,d.prompted,d.transfer,d.recovery,d.errorType,d.scaffold,d.cadence,d.amount,d.detail])],csv=rows.map(r=>r.map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(',')).join('\n'),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='nws-decisions.csv';a.click();URL.revokeObjectURL(a.href)},
-  importData(input){const file=input.files?.[0];if(!file)return;const r=new FileReader();r.onload=()=>{try{state=normalizeState(JSON.parse(r.result));persist();renderAll();alert('Progress imported.')}catch{alert('That file could not be imported.')}};r.readAsText(file)},
-  resetAll(){if(confirm('Reset this browser to the fictional NWS scenario?')){state=cloneState(DEFAULTS);persist();resetCourseState();show('home')}}
+  importData(input){const file=input.files?.[0];if(!file)return;const r=new FileReader();r.onload=()=>{try{state=normalizeState(JSON.parse(r.result));persist({authoritative:true});renderAll();alert('Progress imported.')}catch{alert('That file could not be imported.')}};r.readAsText(file)},
+  resetAll(){if(confirm('Reset this browser to the fictional NWS scenario?')){state=cloneState(DEFAULTS);persist({authoritative:true});resetCourseState();show('home')}}
 };
 
 applyAccessibilityPreferences(state.preferences);
