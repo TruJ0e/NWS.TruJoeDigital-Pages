@@ -110,14 +110,30 @@ const ADVISOR=new Set(['advisor-dashboard','setup','scenarios','evidence','evalu
 const AREA_LABELS={course:'Modules', 'practice-hub':'Practice', reviews:'Reviews', references:'Quick References', simulations:'Simulations'};
 const DEFAULT_ORIGIN={home:'course',money:'course',spend:'practice-hub',save:'practice-hub',subscriptions:'practice-hub',plan:'course','pacing-value':'practice-hub','adult-life':'practice-hub',benefits:'references',progress:'reviews',week:'simulations','life-sim':'simulations'};
 
-export function readCourseState(){
-  try{return {visited:{},completed:{},...JSON.parse(localStorage.getItem(COURSE_STATE_KEY)||'{}')};}catch{return {visited:{},completed:{}};}
+// Session-only fallback for course-shell storage. When localStorage or
+// sessionStorage throws (private mode, quota exceeded, storage disabled), the
+// value is kept in memory so progress, context, and focus still work for this
+// page session. Map value null means "removed".
+const MEMORY_STORE=new Map();
+function storeGet(area,key){
+  if(MEMORY_STORE.has(key)) return MEMORY_STORE.get(key);
+  try{return globalThis[area].getItem(key);}catch{return null;}
 }
-function writeCourseState(value){localStorage.setItem(COURSE_STATE_KEY,JSON.stringify(value));}
+function storeSet(area,key,value){
+  try{globalThis[area].setItem(key,value);MEMORY_STORE.delete(key);}catch{MEMORY_STORE.set(key,value);}
+}
+function storeRemove(area,key){
+  try{globalThis[area].removeItem(key);MEMORY_STORE.delete(key);}catch{MEMORY_STORE.set(key,null);}
+}
+export function readCourseState(){
+  try{return {visited:{},completed:{},...JSON.parse(storeGet('localStorage',COURSE_STATE_KEY)||'{}')};}catch{return {visited:{},completed:{}};}
+}
+function writeCourseState(value){storeSet('localStorage',COURSE_STATE_KEY,JSON.stringify(value));}
 // Used by "Reset demo": clears all course-side localStorage (progress + resume +
 // per-screen focus prefs) so the demo truly returns to a fresh state. Does not
 // touch the scenario state (state.js / persist()), which the caller resets.
 export function resetCourseState(){
+  MEMORY_STORE.delete(COURSE_STATE_KEY);MEMORY_STORE.delete(PACING_FOCUS_KEY);MEMORY_STORE.delete(ADULT_FOCUS_KEY);
   try{
     localStorage.removeItem(COURSE_STATE_KEY);
     localStorage.removeItem(RESUME_KEY);
@@ -133,16 +149,16 @@ function markCompleted(id){
   const state=readCourseState(); state.completed[id]=state.completed[id]||new Date().toISOString(); writeCourseState(state);
 }
 function currentContext(){
-  try{return JSON.parse(sessionStorage.getItem(CONTEXT_KEY)||'null');}catch{return null;}
+  try{return JSON.parse(storeGet('sessionStorage',CONTEXT_KEY)||'null');}catch{return null;}
 }
 function setContext(value){
-  if(value)sessionStorage.setItem(CONTEXT_KEY,JSON.stringify(value));else sessionStorage.removeItem(CONTEXT_KEY);
+  if(value)storeSet('sessionStorage',CONTEXT_KEY,JSON.stringify(value));else storeRemove('sessionStorage',CONTEXT_KEY);
 }
 function setFocus(lesson){
-  if(lesson?.pacingFocus)sessionStorage.setItem(PACING_FOCUS_KEY,lesson.pacingFocus);else sessionStorage.removeItem(PACING_FOCUS_KEY);
-  if(lesson?.adultModule)sessionStorage.setItem(ADULT_FOCUS_KEY,lesson.adultModule);else sessionStorage.removeItem(ADULT_FOCUS_KEY);
+  if(lesson?.pacingFocus)storeSet('sessionStorage',PACING_FOCUS_KEY,lesson.pacingFocus);else storeRemove('sessionStorage',PACING_FOCUS_KEY);
+  if(lesson?.adultModule)storeSet('sessionStorage',ADULT_FOCUS_KEY,lesson.adultModule);else storeRemove('sessionStorage',ADULT_FOCUS_KEY);
 }
-function clearFocus(){sessionStorage.removeItem(PACING_FOCUS_KEY);sessionStorage.removeItem(ADULT_FOCUS_KEY);}
+function clearFocus(){storeRemove('sessionStorage',PACING_FOCUS_KEY);storeRemove('sessionStorage',ADULT_FOCUS_KEY);}
 
 function kindTag(lesson){
   if(lesson.kind==='practice') return 'Practice';
@@ -299,6 +315,7 @@ function renderModulePage(moduleId){
 
 // Internal: actually opens the module page (called by the router after the hash changes).
 function _openModulePage(moduleId){
+  stopTTS(); // leaving the lesson player: speech never follows the learner out
   const module=MODULES.find(entry=>entry.id===moduleId);
   if(!module){location.hash='#/modules';return;}
   clearFocus();
@@ -554,6 +571,7 @@ function openTool(screen,origin='practice-hub',focus=null){
 }
 
 function back(origin='course'){
+  stopTTS(); // every back exit (hub, module page, tool->lesson return) silences the reader
   if(origin.startsWith('module:')){openModulePage(origin.slice(7));return;}
   if(origin.startsWith('lessonstep:')){
     const parts=origin.split(':');
@@ -592,6 +610,7 @@ function initialize(){
   }
   // All nav buttons route through the hash (replaces the show() binding in main-v11).
   document.querySelectorAll('.nav button[data-screen]').forEach(button=>button.addEventListener('click',()=>{
+    stopTTS(); // top-nav exits leave the lesson player too
     setContext(null); clearFocus();
     const screen=button.dataset.screen;
     if(!window.NWSRouter){ renderArea(screen); window.app?.show?.(screen,{restoreScroll:true}); return; }
@@ -610,6 +629,7 @@ function initialize(){
     openLesson:_openLesson,
     openModulePage:_openModulePage,
     showScreen:(screen,opts)=>{
+      stopTTS(); // browser back/forward out of the player lands here
       let restore=!!opts?.restoreScroll, toolOrigin=null;
       try{
         if(sessionStorage.getItem('nwsRestoreScroll')==='1'){ restore=true; sessionStorage.removeItem('nwsRestoreScroll'); }

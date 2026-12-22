@@ -14,23 +14,40 @@ export const DEFAULTS = {
 
 export function cloneState(value){ return JSON.parse(JSON.stringify(value)); }
 
+// Nested-type guards: a persisted field whose JSON type does not match its
+// schema default (e.g. learning.decisions={} or profile:'abc') is recovered
+// from DEFAULTS instead of being spread/iterated; valid siblings are kept.
+function isPlainObject(v){ return !!v&&typeof v==='object'&&!Array.isArray(v); }
+function objectOr(v,fallback){ return isPlainObject(v)?v:fallback; }
+function arrayOr(v,fallback){ return Array.isArray(v)?v:fallback; }
+function typedFields(source,defaults){
+  const out={};
+  for(const [key,def] of Object.entries(defaults)){
+    if(!Object.prototype.hasOwnProperty.call(source,key)) continue;
+    if(Array.isArray(def)) out[key]=[...arrayOr(source[key],cloneState(def))];
+    else if(isPlainObject(def)) out[key]=objectOr(source[key],cloneState(def));
+  }
+  return out;
+}
+
 export function normalizeState(value){
-  const x=value||{};
-  const learning=x.learning||{};
+  const x=objectOr(value,{});
+  const learning=objectOr(x.learning,{});
   return {...cloneState(DEFAULTS),...x,
-    profile:{...DEFAULTS.profile,...(x.profile||{})},
-    preferences:{...DEFAULTS.preferences,...(x.preferences||{})},
+    ...typedFields(x,DEFAULTS),
+    profile:{...DEFAULTS.profile,...objectOr(x.profile,{})},
+    preferences:{...DEFAULTS.preferences,...objectOr(x.preferences,{})},
     customScenarioActive:x.customScenarioActive||null,
     learning:{
       ...cloneState(DEFAULTS.learning),
       ...learning,
-      lastPracticed:{...(learning.lastPracticed||{})},
-      decisions:[...(learning.decisions||[])],
-      delayedChecks:[...(learning.delayedChecks||[])],
-      recoveryFollowups:[...(learning.recoveryFollowups||[])],
-      scenarioHistory:[...(learning.scenarioHistory||[])]
+      lastPracticed:{...objectOr(learning.lastPracticed,{})},
+      decisions:[...arrayOr(learning.decisions,[])],
+      delayedChecks:[...arrayOr(learning.delayedChecks,[])],
+      recoveryFollowups:[...arrayOr(learning.recoveryFollowups,[])],
+      scenarioHistory:[...arrayOr(learning.scenarioHistory,[])]
     },
-    content:{...DEFAULTS.content,...(x.content||{})},
+    content:{...DEFAULTS.content,...objectOr(x.content,{})},
     version:4
   };
 }

@@ -1,5 +1,5 @@
-// Cache lineage: nws-static-v2.7-20260919 -> nws-static-v3.8-20260927 -> nws-static-v3.18-20261004 -> nws-static-v3.19-20261004 (perf: resized PNGs, font preload) -> nws-static-v3.21-20261004 (accessibility: contrast fixes, dark-theme course cards, input labels, dialog table scope) -> nws-static-v3.24-20261004 (trust/GEO: og/twitter meta, Organization JSON-LD, home "What is NWS" about card + last-updated line, llms.txt refresh; cache-first SW bump so changed asset bytes ship) -> nws-static-v3.25-20261004 (conversion: outcome hero headline, progress-aware CTAs, module completion milestone, reviews keep-going nudge; cache-first SW bump so changed asset bytes ship) -> nws-static-v3.26-20261004 (engineering hardening: storage write/read guards, pacing input null-safety, state schema-version guard, dead CSS removal; cache-first SW bump so changed asset bytes ship) -> nws-static-v3.27-20261004 (adult-life no-repeat: per-learner served sets, persisted shuffled practice sequences, transfer/retention unfreeze, exact-dupe guard; cache-first SW bump so changed asset bytes ship). -> nws-static-v3.29-20261004 (scaffolding: 8-verb variation banks, 50/lesson, build/explain renderers, served-set draws; cache-first SW bump so changed asset bytes ship) -> nws-static-v3.30-20261004-f59c1fdd47ab (content-hash suffix enforcement; same cache coverage and fetch behavior) -> nws-static-v3.30-20261004-ca5aac092bd4 (cycle 134: cross-tab stale-write guard in state.js/main-v11.js).
-const CACHE_NAME = 'nws-static-v3.30-20261004-ca5aac092bd4';
+// Cache lineage: nws-static-v2.7-20260919 -> nws-static-v3.8-20260927 -> nws-static-v3.18-20261004 -> nws-static-v3.19-20261004 (perf: resized PNGs, font preload) -> nws-static-v3.21-20261004 (accessibility: contrast fixes, dark-theme course cards, input labels, dialog table scope) -> nws-static-v3.24-20261004 (trust/GEO: og/twitter meta, Organization JSON-LD, home "What is NWS" about card + last-updated line, llms.txt refresh; cache-first SW bump so changed asset bytes ship) -> nws-static-v3.25-20261004 (conversion: outcome hero headline, progress-aware CTAs, module completion milestone, reviews keep-going nudge; cache-first SW bump so changed asset bytes ship) -> nws-static-v3.26-20261004 (engineering hardening: storage write/read guards, pacing input null-safety, state schema-version guard, dead CSS removal; cache-first SW bump so changed asset bytes ship) -> nws-static-v3.27-20261004 (adult-life no-repeat: per-learner served sets, persisted shuffled practice sequences, transfer/retention unfreeze, exact-dupe guard; cache-first SW bump so changed asset bytes ship). -> nws-static-v3.29-20261004 (scaffolding: 8-verb variation banks, 50/lesson, build/explain renderers, served-set draws; cache-first SW bump so changed asset bytes ship) -> nws-static-v3.30-20261004-f59c1fdd47ab (content-hash suffix enforcement; same cache coverage and fetch behavior) -> nws-static-v3.30-20261004-ca5aac092bd4 (cycle 134: cross-tab stale-write guard in state.js/main-v11.js) -> nws-static-v3.30-20261004-c4b5c0c640bf (cycle 110: course-ui storage write guards with in-memory fallback) -> nws-static-v3.30-20261004-02d7be7204cd (cycle 126: persisted-state schema compatibility) -> nws-static-v3.30-20261004-45afb04565c9 (cycle 118: stop TTS on every lesson-player exit path) -> nws-static-v3.30-20261004-81a9c78a0358 (cycle 158: retire legacy app/main.js coordinator) -> nws-static-v3.30-20261004-83b860d717bd (cycle 142: transaction reconciliation).
+const CACHE_NAME = 'nws-static-v3.30-20261004-83b860d717bd';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -44,6 +44,7 @@ const CORE_ASSETS = [
   './app/accessibility-runtime.js',
   './app/state.js',
   './app/money.js',
+  './app/transactions.js',
   './app/scenarios.js',
   './app/scaffolding.js',
   './app/mastery.js',
@@ -85,7 +86,10 @@ const CORE_ASSETS = [
   './simple.html',
   './simple.css'
 ];
-const CACHEABLE_ASSETS = new Set([...CORE_ASSETS, './app/main.js']);
+// Runtime cache set == CORE_ASSETS exactly. The legacy ./app/main.js coordinator
+// was retired (cycle 158); it must never re-enter this set or CORE_ASSETS
+// (enforced by tools/check-legacy-coordinator-retired.mjs).
+const CACHEABLE_ASSETS = new Set(CORE_ASSETS);
 
 // Two deliberately separate identities:
 //  - pathKeyFromRequest / assetCacheKey: pathname only. Runtime asset identity is
